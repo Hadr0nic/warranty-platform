@@ -95,13 +95,12 @@
 <hr>
 <a href="{% url 'request_password_reset' %}">Forgot password?</a>
 
-<h2>Login with Email or Phone (Token)</h2>
+<h2>Login with an email link</h2>
 <form method="post">
   {% csrf_token %}
-  <input type="text" name="identifier" placeholder="Email or Phone" required>
+  <input type="text" name="identifier" placeholder="Email or username" required>
   <select name="method">
     <option value="email">Email Token</option>
-    <option value="sms">SMS Token</option>
   </select>
   <button type="submit">Send Token</button>
 </form>

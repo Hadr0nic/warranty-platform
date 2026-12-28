@@ -1,186 +1,166 @@
-from django.shortcuts import render, redirect
-from django.contrib.auth import authenticate, login
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from django.core import signing
-from django.utils import timezone
-from datetime import timedelta
-from .models import User
-from repairs.models import RepairRequest
-from .helpers import send_email_token, send_sms_token, TOKEN_SALT, send_password_reset_email, PASSWORD_RESET_SALT
+import logging
 
-# Dashboard
+from django.contrib import messages
+from django.contrib.auth import authenticate, login
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import SetPasswordForm
+from django.core import signing
+from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+
+from repairs.models import RepairRequest
+
+from .forms import SignupForm
+from .helpers import (
+    read_login_token,
+    read_password_reset_token,
+    send_email_token,
+    send_password_reset_email,
+)
+from .models import User
+
+logger = logging.getLogger(__name__)
+
+
 @login_required
 def dashboard(request):
-    repairs = RepairRequest.objects.filter(user=request.user)
+    repairs = (
+        RepairRequest.objects.filter(user=request.user)
+        .select_related("product_category")
+        .prefetch_related("files", "comments__user")
+    )
     return render(request, "dashboard/dashboard.html", {"repairs": repairs})
 
 
-# Token login
-TOKEN_MAX_AGE = 300  # 5 minutes
+def _find_user(identifier):
+    if not identifier:
+        return None
+    return (
+        User.objects.filter(username=identifier).first()
+        or User.objects.filter(email__iexact=identifier).first()
+    )
 
-def token_login(request, token):
-    import urllib.parse
-    token = urllib.parse.unquote(token)  # decode token from URL
 
-    try:
-        data = signing.loads(token, salt=TOKEN_SALT, max_age=TOKEN_MAX_AGE)
-    except signing.SignatureExpired:
-        return render(request, "accounts/token_expired.html")
-    except signing.BadSignature:
-        return render(request, "accounts/token_invalid.html")
+def _send_quietly(sender, user):
+    """A mail failure is logged, so the page looks the same for every address."""
+    if user:
+        try:
+            sender(user)
+        except Exception:
+            logger.exception("Could not email user %s", user.pk)
 
-    # Prevent reuse of token
-    used_tokens = request.session.get("used_email_tokens", [])
-    if token in used_tokens:
-        return render(request, "accounts/token_invalid.html")
-    used_tokens.append(token)
-    request.session["used_email_tokens"] = used_tokens
 
-    # Login user
-    user = User.objects.get(id=data["user_id"])
-    login(request, user)
+def _after_login(request):
+    target = request.GET.get("next", "")
+    if url_has_allowed_host_and_scheme(
+        target, {request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(target)
     return redirect("dashboard")
 
 
-# Combined login (password + token)
+@sensitive_post_parameters("password")
+@never_cache
 def request_login(request):
-    """
-    Single login page:
-      - Password login if 'method' == 'password'
-      - Token login via email or SMS if 'method' == 'email' or 'sms'
-    """
     if request.user.is_authenticated:
-        return redirect("dashboard")  # Already logged in
+        return redirect("dashboard")
 
     if request.method == "POST":
-        method = request.POST.get("method", "email")
-
-        if method == "password":
-            username = request.POST.get("username", "").strip()
-            password = request.POST.get("password", "").strip()
-
-            user_auth = authenticate(request, username=username, password=password)
-            if user_auth:
-                login(request, user_auth)
-                messages.success(request, "Logged in successfully.")
-                return redirect("dashboard")
-            else:
-                messages.error(request, "Invalid username or password.")
-                return redirect("login")
-
+        if request.POST.get("method") == "password":
+            identifier = request.POST.get("username", "").strip()
+            found = _find_user(identifier)
+            user = authenticate(
+                request,
+                username=found.username if found else identifier,
+                password=request.POST.get("password", ""),
+            )
+            if user:
+                login(request, user)
+                return _after_login(request)
+            messages.error(request, "Wrong username or password.")
         else:
             identifier = request.POST.get("identifier", "").strip()
-            try:
-                if "@" in identifier:
-                    user = User.objects.get(email=identifier)
-                else:
-                    user = User.objects.get(username=identifier)
-            except User.DoesNotExist:
-                messages.error(request, "User not found")
-                return redirect("login")
-
-            if method == "email":
-                send_email_token(user)
-                messages.success(request, "Login token sent to your email.")
-            else:  # sms
-                token = send_sms_token(user, user.phone)
-                request.session["sms_login_token"] = token
-                messages.success(request, "Login token sent via SMS.")
-
-            return redirect("login")
+            _send_quietly(send_email_token, _find_user(identifier))
+            messages.success(
+                request, "If that account exists, we've emailed it a login link."
+            )
+        return redirect(request.get_full_path())
 
     return render(request, "accounts/login.html")
 
 
+@never_cache
+def token_login(request, token):
+    # Opening the link only shows a button, so mail scanners can't use it up.
+    try:
+        user = read_login_token(token)
+    except signing.SignatureExpired:
+        return render(request, "accounts/token_expired.html")
+    except signing.BadSignature:
+        return render(request, "accounts/token_invalid.html")
 
-from .helpers import token_to_sms_code
+    if request.method != "POST":
+        return render(request, "accounts/token_confirm.html", {"account": user})
 
-
-def verify_sms_code(request):
-    if request.method == "POST":
-        entered_code = request.POST.get("code", "").strip().upper()
-        token = request.session.get("sms_login_token")
-        token_used = request.session.get("sms_login_token_used", False)
-
-        if not token or token_used:
-            return render(request, "accounts/token_invalid.html")
-
-        if entered_code != token_to_sms_code(token):
-            return render(request, "accounts/token_invalid.html")
-
-        # mark as used
-        request.session["sms_login_token_used"] = True
-
-        try:
-            data = signing.loads(
-                token,
-                TOKEN_SALT,
-                max_age=TOKEN_MAX_AGE,
-            )
-        except signing.SignatureExpired:
-            return render(request, "accounts/token_expired.html")
-        except signing.BadSignature:
-            return render(request, "accounts/token_invalid.html")
-
-        if data["purpose"] != "login":
-            return render(request, "accounts/token_invalid.html")
-
-        user = User.objects.get(id=data["user_id"])
-        login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-
-        # optional: delete token after login
-        request.session.pop("sms_login_token", None)
-        request.session.pop("sms_login_token_used", None)
-
-        return redirect("/")
+    if not user.is_verified:
+        user.is_verified = True
+        user.save(update_fields=["is_verified", "updated_date"])
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    return redirect("dashboard")
 
 
-from django.contrib.auth.hashers import make_password
+@sensitive_post_parameters("password1", "password2")
+def signup(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
 
-PASSWORD_RESET_MAX_AGE = 3600  # 1 hour
+    form = SignupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        login(request, form.save(), backend="django.contrib.auth.backends.ModelBackend")
+        messages.success(request, "Your account is ready.")
+        return redirect("dashboard")
+    return render(request, "accounts/signup.html", {"form": form})
 
-# 1️1 Request password reset
+
 def request_password_reset(request):
     if request.method == "POST":
         email = request.POST.get("email", "").strip()
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
-            messages.error(request, "No account with this email.")
-            return redirect("request_password_reset")
-
-        send_password_reset_email(user)
-        messages.success(request, "Password reset link sent to your email.")
+        user = User.objects.filter(email__iexact=email).first() if email else None
+        _send_quietly(send_password_reset_email, user)
+        messages.success(
+            request, "If an account uses that email, we've sent it a reset link."
+        )
         return redirect("login")
-
     return render(request, "accounts/request_password_reset.html")
 
 
-# 2️2 Reset password form
+@sensitive_post_parameters("password", "confirm_password")
+@never_cache
 def reset_password(request, token):
-    import urllib.parse
-    token = urllib.parse.unquote(token)
-
     try:
-        data = signing.loads(token, salt=PASSWORD_RESET_SALT, max_age=PASSWORD_RESET_MAX_AGE)
+        user = read_password_reset_token(token)
     except signing.SignatureExpired:
         return render(request, "accounts/token_expired.html")
     except signing.BadSignature:
         return render(request, "accounts/token_invalid.html")
 
     if request.method == "POST":
-        new_password = request.POST.get("password", "").strip()
-        confirm_password = request.POST.get("confirm_password", "").strip()
+        form = SetPasswordForm(
+            user,
+            {
+                "new_password1": request.POST.get("password", ""),
+                "new_password2": request.POST.get("confirm_password", ""),
+            },
+        )
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Password changed. You can log in now.")
+            return redirect("login")
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error)
+        return redirect(request.path)
 
-        if new_password != confirm_password:
-            messages.error(request, "Passwords do not match.")
-            return redirect(request.path)
-
-        user = User.objects.get(id=data["user_id"])
-        user.password = make_password(new_password)
-        user.save()
-        messages.success(request, "Password reset successfully. You can login now.")
-        return redirect("login")
-
-    return render(request, "accounts/reset_password.html", {"token": token})
+    return render(request, "accounts/reset_password.html")

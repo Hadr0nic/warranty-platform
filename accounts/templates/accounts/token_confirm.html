@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in | FG Warranty</title>
+</head>
+<body>
+  <h1>Log in to FG Warranty</h1>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit">Log in as {{ account.username }}</button>
+  </form>
+</body>
+</html>
