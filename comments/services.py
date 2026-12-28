@@ -8,7 +8,7 @@ def add_comment(user, repair_request, content):
     if user.role == "customer" and repair_request.user != user:
         raise PermissionError("Customers can only comment on their own repair requests.")
 
-    if user.role == "admin0":
+    if user.is_messenger:
         raise PermissionError("Messenger admin cannot comment.")
 
     comment = Comment.objects.create(
