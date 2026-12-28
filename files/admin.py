@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import UploadedFile
+from django.urls import reverse
 from django.utils.html import format_html
 
 @admin.register(UploadedFile)
@@ -18,9 +19,9 @@ class FilesAdmin(admin.ModelAdmin):
     )
 
     def file_preview(self, obj):
-        if obj.file and obj.file_type == obj.IMAGE:
+        if obj.pk and (obj.file or obj.file_url) and obj.file_type == obj.IMAGE:
             return format_html(
                 '<img src="{}" style="max-height:200px;"/>',
-                obj.file.url
+                reverse("file_view", args=[obj.pk])
             )
         return "No preview available"

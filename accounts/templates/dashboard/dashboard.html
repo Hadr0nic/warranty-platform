@@ -133,7 +133,7 @@
         <ul>
           {% for f in r.files.all %}
             <li>
-              <a href="{{ f.file_url }}" target="_blank">
+              <a href="{% url 'file_view' f.id %}" target="_blank">
                 {{ f.file_type|title }}
               </a>
             </li>

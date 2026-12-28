@@ -6,7 +6,6 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 
 from files.models import UploadedFile
-from files.utils import upload_to_arvan
 
 from .forms import RepairRequestForm
 from .models import ProductCategory
@@ -21,7 +20,7 @@ def _save_request(user, form):
         repair.user = user
         repair.save()
 
-        for field, folder in (("warranty_card", "warranty"), ("damage_picture", "damage")):
+        for field in ("warranty_card", "damage_picture"):
             photo = form.cleaned_data.get(field)
             if not photo:
                 continue
@@ -30,7 +29,7 @@ def _save_request(user, form):
                 user=user,
                 repair_request=repair,
                 file_type=UploadedFile.IMAGE,
-                file_url=upload_to_arvan(photo, folder=folder),
+                file=photo,
             )
 
 

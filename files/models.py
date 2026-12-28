@@ -5,10 +5,17 @@ from repairs.models import RepairRequest
 from PIL import Image
 import os
 from io import BytesIO
+from uuid import uuid4
 from django.core.files.base import ContentFile
 
 
 User = settings.AUTH_USER_MODEL
+
+
+def upload_path(instance, filename):
+    """A random name per repair, so original filenames are never exposed."""
+    extension = os.path.splitext(filename)[1].lower()
+    return f"repairs/{instance.repair_request_id}/{uuid4().hex}{extension}"
 
 
 class UploadedFile(models.Model):
@@ -39,7 +46,7 @@ class UploadedFile(models.Model):
     )
 
     #file_url = models.URLField()
-    file = models.FileField(upload_to="repairs/", null=True, blank=True)
+    file = models.FileField(upload_to=upload_path, null=True, blank=True)
     file_url = models.URLField(null=True, blank=True)
 
 
@@ -52,24 +59,15 @@ class UploadedFile(models.Model):
     def __str__(self):
         return f"{self.file_type} for Repair #{self.repair_request.id}"
 
-
     def save(self, *args, **kwargs):
-        """
-        Override save to minify image if is_minified is True.
-        """
-
-        if self.is_minified and self.file and self.file_type == self.IMAGE:
-            # Openning
-            img = Image.open(self.file)
-            img_format = img.format
-
-            # Reduce size/quality
-            img_io = BytesIO()
-            img = img.convert("RGB")  # compatibility
-            img.save(img_io, format=img_format, optimize=True, quality=60)
-
-            # Replace file with minified version
-            new_name = os.path.basename(self.file.name)
-            self.file.save(new_name, ContentFile(img_io.getvalue()), save=False)
-
+        """Shrink a newly uploaded image when is_minified is ticked."""
+        new_upload = bool(self.file) and not self.file._committed
+        if new_upload and self.is_minified and self.file_type == self.IMAGE:
+            image = Image.open(self.file)
+            image_format = image.format
+            if image_format == "JPEG":
+                image = image.convert("RGB")
+            output = BytesIO()
+            image.save(output, format=image_format, optimize=True, quality=60)
+            self.file = ContentFile(output.getvalue(), name=self.file.name)
         super().save(*args, **kwargs)

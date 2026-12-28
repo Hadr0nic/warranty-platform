@@ -1,5 +1,3 @@
-from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import path
@@ -7,6 +5,7 @@ from django.views.generic import RedirectView
 
 from accounts import views as accounts
 from comments.views import comment_create_view
+from files.views import file_view
 from repairs.views import repair_create
 
 urlpatterns = [
@@ -28,8 +27,6 @@ urlpatterns = [
         accounts.reset_password,
         name="reset_password",
     ),
+    path("files/<int:file_id>/", file_view, name="file_view"),
     path("create/<int:repair_id>/", comment_create_view, name="comment_create"),
 ]
-
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
