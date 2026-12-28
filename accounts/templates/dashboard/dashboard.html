@@ -77,6 +77,14 @@
 
 <h1>Your Dashboard</h1>
 
+{% if messages %}
+  <ul class="messages">
+    {% for message in messages %}
+      <li>{{ message }}</li>
+    {% endfor %}
+  </ul>
+{% endif %}
+
 <!-- Navigation -->
 <div class="dashboard-nav">
   <a href="{% url 'repair_create' %}" class="btn-back">← Back to Home</a>
@@ -169,6 +177,7 @@
           <textarea
             name="content"
             placeholder="Write a comment..."
+            maxlength="2000"
             required
           ></textarea>
           <button type="submit">Add Comment</button>

@@ -156,8 +156,13 @@ if REDIS_URL:
     }
 
 # Celery
-CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL or "redis://localhost:6379/0")
 CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER")
+# Inline tasks need no broker, so don't make Celery load Redis for them
+CELERY_BROKER_URL = (
+    "memory://"
+    if CELERY_TASK_ALWAYS_EAGER
+    else env("CELERY_BROKER_URL", REDIS_URL or "redis://localhost:6379/0")
+)
 CELERY_TASK_IGNORE_RESULT = True
 CELERY_TIMEZONE = TIME_ZONE
 

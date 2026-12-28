@@ -1,25 +1,30 @@
-from django.shortcuts import render, get_object_or_404, redirect
-from .services import add_comment
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404, redirect
+from django.views.decorators.http import require_POST
+
 from repairs.models import RepairRequest
 
+from .services import add_comment
+
+MAX_COMMENT_LENGTH = 2000
+
+
+@login_required
+@require_POST
 def comment_create_view(request, repair_id):
-    repair = get_object_or_404(RepairRequest, id=repair_id)
+    repair = get_object_or_404(
+        RepairRequest.objects.visible_to(request.user), pk=repair_id
+    )
+    content = request.POST.get("content", "").strip()
 
-    if request.method == "POST":
-        content = request.POST.get("content", "").strip()
-        if not content:
-            #return redirect("repair_detail", repair_id=repair_id)
-            return redirect("dashboard")
-
-
-        try:
-            add_comment(request.user, repair, content)
-        except PermissionError:
-            #return redirect("repair_detail", repair_id=repair_id)
-            return redirect("dashboard")
-
-
-        #return redirect("repair_detail", repair_id=repair_id)
-        return redirect("dashboard")
-
-
+    if not content:
+        messages.error(request, "Write a comment before sending.")
+    elif len(content) > MAX_COMMENT_LENGTH:
+        messages.error(
+            request, f"Keep comments under {MAX_COMMENT_LENGTH} characters."
+        )
+    else:
+        add_comment(request.user, repair, content)
+        messages.success(request, "Comment added.")
+    return redirect("dashboard")
