@@ -49,18 +49,3 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.notif_type})"
-
-
-from notifications.models import Notification
-
-def send_notification(user, title, message, notif_type="email"):
-    if user.role not in ["technician", "admin"]:
-        raise PermissionError("You are not allowed to send notifications.")
-    
-    return Notification.objects.create(
-        user=user,
-        title=title,
-        message=message,
-        notif_type=notif_type
-    )
-        

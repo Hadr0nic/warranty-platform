@@ -2,7 +2,7 @@ import logging
 
 from django.db import transaction
 
-from notifications.services import notify_admins_new_comment
+from notifications.services import notify_new_comment
 
 from .models import Comment
 
@@ -24,6 +24,6 @@ def add_comment(user, repair_request, content):
 def _notify(comment):
     """The comment is already saved, so a mail or queue failure is only logged."""
     try:
-        notify_admins_new_comment(comment)
+        notify_new_comment(comment)
     except Exception:
         logger.exception("Could not send notifications for comment %s", comment.pk)

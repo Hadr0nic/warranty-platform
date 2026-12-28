@@ -1,16 +1,11 @@
-Hello {{ admin.username }},
+{% autoescape off %}Hello {{ recipient.get_full_name|default:recipient.username }},
 
-A new comment has been added to a repair request.
+{{ comment.user.get_full_name|default:comment.user.username }} commented on "{{ repair.title }}":
 
-Repair title:
-{{ repair.title }}
-
-Comment by:
-{{ comment.user.username }}
-
-Comment:
 {{ comment.content }}
 
-You can review it in the admin panel.
+Read and reply here:
+{{ link }}
 
-— {{ site_name }}
+{{ site_name }}
+{% endautoescape %}
