@@ -1,67 +1,67 @@
-from django.shortcuts import render, redirect
+import logging
+
 from django.contrib import messages
-from .models import RepairRequest, ProductCategory
+from django.contrib.auth.views import redirect_to_login
+from django.db import transaction
+from django.shortcuts import redirect, render
 
 from files.models import UploadedFile
 from files.utils import upload_to_arvan
 
-def repair_create(request):
-    categories = ProductCategory.objects.all()
+from .forms import RepairRequestForm
+from .models import ProductCategory
 
-    if request.method == "POST":
-
-        if not request.user.is_authenticated:
-            messages.error(request, "You must log in to submit a repair request.")
-            return redirect("login")
-
-        if request.user.role != "customer":
-            messages.error(request, "Admins and technicians cannot request repairs.")
-            return redirect("repair_create")
-
-        category_id = request.POST.get("product_category")
-        if not category_id:
-            messages.error(request, "Please select a product category.")
-            return redirect("repair_create")
+logger = logging.getLogger(__name__)
 
 
-        repair = RepairRequest.objects.create( # repair request
-            user=request.user,
-            title=request.POST.get("title", "").strip(),
-            description=request.POST.get("description", "").strip(),
-            product_category_id=category_id,
-            address=request.POST.get("address", "").strip()  # adress is optional
-        )
+def _save_request(user, form):
+    """Save the request and its photos together: all of it, or none."""
+    with transaction.atomic():
+        repair = form.save(commit=False)
+        repair.user = user
+        repair.save()
 
-        # uploaded files
-        # 1. Damage picture (optional)
-        damage_file = request.FILES.get("damage_picture")
-        if damage_file:
-            # upload to ArvanCloud and get URL
-            url = upload_to_arvan(damage_file, folder="damage")
-
+        for field, folder in (("warranty_card", "warranty"), ("damage_picture", "damage")):
+            photo = form.cleaned_data.get(field)
+            if not photo:
+                continue
+            photo.seek(0)  # validation has already read the file
             UploadedFile.objects.create(
-                user=request.user,
+                user=user,
                 repair_request=repair,
                 file_type=UploadedFile.IMAGE,
-                file_url=url,
+                file_url=upload_to_arvan(photo, folder=folder),
             )
 
-        # 2. Warranty card picture (mandatory)
-        warranty_file = request.FILES.get("warranty_card")
-        if not warranty_file:
-            messages.error(request, "Warranty card picture is required.")
-            repair.delete()  
+
+def repair_create(request):
+    form = RepairRequestForm()
+
+    if request.method == "POST":
+        if not request.user.is_authenticated:
+            messages.error(request, "Log in to send a repair request.")
+            return redirect_to_login(request.path)
+        if not request.user.is_customer:
+            messages.error(request, "Only customer accounts can send repair requests.")
             return redirect("repair_create")
 
-        url = upload_to_arvan(warranty_file, folder="warranty")
-        UploadedFile.objects.create(
-            user=request.user,
-            repair_request=repair,
-            file_type=UploadedFile.IMAGE,
-            file_url=url,
-        )
+        form = RepairRequestForm(request.POST, request.FILES)
+        if form.is_valid():
+            try:
+                _save_request(request.user, form)
+            except Exception:
+                logger.exception("Repair request from user %s failed", request.user.pk)
+                messages.error(
+                    request, "We couldn't upload your photos. Please try again."
+                )
+            else:
+                messages.success(request, "Your repair request has been sent.")
+                return redirect("dashboard")
+        else:
+            for name, errors in form.errors.items():
+                label = form.fields[name].label if name in form.fields else None
+                for error in errors:
+                    messages.error(request, f"{label or name.title()}: {error}")
 
-
-        return redirect("dashboard")
-
-    return render(request, "create.html", {"categories": categories})
+    context = {"form": form, "categories": ProductCategory.objects.order_by("name")}
+    return render(request, "create.html", context)
